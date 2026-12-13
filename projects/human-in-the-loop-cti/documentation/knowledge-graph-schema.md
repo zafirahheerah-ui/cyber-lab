@@ -8,6 +8,11 @@ The schema defines the types of cybersecurity entities and relationships that ca
 
 The knowledge graph is stored in Neo4j and contains claims that have been accepted through the human review process.
 
+An example of how a single document is represented in the knowledge graph. Each document has its own corresponding knowledge graph representation.
+
+<img width="1677" height="938" alt="b21d6a2d-dfe7-4955-9855-ce052c02ce86" src="https://github.com/user-attachments/assets/8bdc9db4-c8de-40b3-9ce2-778ea30fdb44" />
+
+
 ## 🧩 2. Entity Types
 
 Entities represent the main cybersecurity objects identified in CTI documents. Each entity is represented as a node in the knowledge graph.
