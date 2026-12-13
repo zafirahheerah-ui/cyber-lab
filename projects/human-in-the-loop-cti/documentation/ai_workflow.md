@@ -6,80 +6,130 @@ The Human-in-the-Loop CTI Annotation Studio uses three specialised AI stages to 
 
 Each stage has its own prompt and tailored few-shot examples. The pipeline can use the same AI model across all three stages or different models depending on the task and configuration.
 
-This document focuses on model configuration, prompt engineering, confidence scoring, structured outputs and the examples used to guide the models. For the application architecture, refer to the [System Architecture](system-architecture.md).
+This document focuses on model configuration, prompt engineering, confidence scoring, structured outputs and the examples used to guide the models. For the complete application architecture, refer to the [System Architecture](system-architecture.md).
 
 ## ⚙️ 2. AI Model Configuration
 
-The pipeline supports experimentation with different AI models and providers. Models can be assigned independently to the three stages, allowing different configurations to be explored.
+The pipeline supports experimentation with different AI models and providers, including NVIDIA and Ollama.
 
-| AI Stage | Responsibility |
-|---|---|
-| 🔍 Entity Extraction | Identifies cybersecurity entities and provides confidence scores. |
-| 🔗 Relationship Extraction | Identifies relationships and proposes structured claims. |
-| ⚖️ Claim Evaluation | Assesses claim support and identifies supporting evidence. |
+For the current pipeline configuration, we selected **NVIDIA Nemotron 120B (12B active parameters)** for the three AI stages.
 
-### 🧠 Model Providers and Selection
+Models can be assigned independently to each stage, allowing different configurations to be explored without changing the overall pipeline implementation.
 
-The project experimented with different AI providers and execution environments:
+The extraction process follows a STIX-inspired schema and operates sequentially, processing the document chunk by chunk.
 
-- **NVIDIA AI Services:** Hosted models were explored, with Nemotron 120B (12B active parameters) selected as the final model configuration.
-- **Google Gemma:** Explored for CTI extraction and processing.
-- **Ollama:** Used as a local environment for running and experimenting with AI models.
+### 🔄 Sequential AI Processing
 
-The configurable approach allows models to be changed without requiring each stage to use the same model.
+Each document is divided into smaller text chunks before being passed through the AI pipeline. The three stages run sequentially for each chunk:
+
+1. **Entity Extraction:** The first AI stage identifies cybersecurity entities within the current text chunk and assigns a confidence score to each identified entity.
+
+2. **Relationship Extraction:** The second AI stage receives only the entities extracted from the corresponding chunk, together with the original text of that chunk. It identifies relationships between those entities and proposes structured claims supported by the text.
+
+3. **Claim Evaluation:** The third AI stage acts as an AI judge. It checks each proposed claim against the original text chunk to determine whether the relationship is actually supported by the source text. For each claim, it returns an evaluation result, a confidence score between 0 and 1, and the exact text passage that supports the claim.
+
+Once all three stages have processed a chunk, the pipeline moves to the next chunk and repeats the same process.
+
+This continues until all chunks have been processed. The resulting entities and claims from all chunks are then made available for human review through the annotation interface.
 
 ## 📝 3. Prompt Engineering
 
 Each stage uses a dedicated prompt tailored to its specific task. Although the same model can be used across multiple stages, the instructions differ according to the expected output.
 
-The prompts define the model instructions, permitted categories, expected information and output structure.
+The prompts define the model instructions, the schema, the expected information and the required output structure. They also guide the models to produce structured responses that can be processed by the Python backend.
 
 ### 🔍 3.1 Entity Extraction Prompt
 
-The entity extraction prompt instructs the model to identify cybersecurity entities from the source text and classify them according to the defined entity categories.
+The entity extraction prompt instructs the model to identify cybersecurity entities from the source text and classify them according to the defined STIX-inspired schema.
 
-It also requests confidence scores for the identified entities.
-
-**Prompt:** [View Entity Extraction Prompt – Add GitHub Link](PASTE_ENTITY_PROMPT_LINK_HERE)
+It also requests a confidence score between 0 and 1 for each identified entity, representing how confident the model is in its classification.
 
 ### 🔗 3.2 Relationship Extraction Prompt
 
 The relationship extraction prompt instructs the model to use the entities identified from the corresponding text chunk and identify relationships supported by the source text.
 
-It guides the model to generate structured claims using the permitted relationship categories.
-
-**Prompt:** [View Relationship Extraction Prompt – Add GitHub Link](PASTE_RELATIONSHIP_PROMPT_LINK_HERE)
+It guides the model to generate structured claims using the permitted relationship categories. Each claim represents a relationship between two entities identified in the same text chunk.
 
 ### ⚖️ 3.3 Claim Evaluation Prompt
 
 The claim evaluation prompt instructs the AI judge to examine the original text chunk together with the claims proposed from that same chunk.
 
-It assesses whether each claim is supported by the source text and requests a confidence score and the exact supporting evidence span.
+It assesses whether each claim is supported by the source text and requests a confidence score between 0 and 1, along with the exact supporting evidence span.
 
-**Prompt:** [View Claim Evaluation Prompt – Add GitHub Link](PASTE_CLAIM_EVALUATION_PROMPT_LINK_HERE)
+This stage helps evaluate the proposed relationships against the original document rather than relying solely on the output of the previous stage.
 
-## 📊 4. Entity Confidence and Python Validation
+**Prompts:** [View prompts here](ADD-PROMPTS-LINK)
 
-During entity extraction, the AI model provides a confidence score for each identified entity. This score represents the model's confidence in its extraction.
+## 📊 4. Confidence Scoring and Python Validation
 
-Python then performs validation on the generated entity outputs to ensure they follow the expected structure and schema.
+Confidence scores are generated by the AI models during entity extraction and claim evaluation.
 
-Validation includes:
+For entity extraction, the model provides a confidence score for each identified entity. For claim evaluation, the AI judge provides a score indicating its confidence in whether the proposed claim is supported by the source text.
+
+Both scores must be numeric values between 0 and 1.
+
+Python performs validation on the generated outputs to ensure they follow the expected structure and schema. This includes:
 
 - Checking that required fields are present.
 - Checking that values have the expected data types.
 - Ensuring entity types belong to the permitted categories.
 - Checking that confidence scores are numeric and within the expected range of 0 to 1.
+- Ensuring the generated outputs follow the expected structured format.
 
-For example, an illustrative entity extraction output could look like:
+Python validates the returned confidence scores; it does not calculate the scores or independently establish whether the model's assessment is correct.
 
-| Extracted Entity | Entity Type | Confidence |
+### Example: Complete Extraction and Claim Evaluation
+
+Consider the following illustrative source text:
+
+> Example Threat Actor used Example Malware to exploit Example Vulnerability while targeting Example Organisation's systems.
+
+**Step 1 – Entity Extraction**
+
+The first AI stage identifies the entities mentioned in the text.
+
+| Entity | Entity Type | Confidence |
 |---|---|---:|
-| Example Threat Actor | threat_actor | 0.92 |
-| Example Malware | malware | 0.87 |
-| Example Vulnerability | vulnerability | 0.78 |
+| Example Threat Actor | threat_actor | 0.95 |
+| Example Malware | malware | 0.93 |
+| Example Vulnerability | vulnerability | 0.96 |
+| Example Organisation | organisation | 0.91 |
 
-These values are illustrative only. Python validates the returned values; it does not calculate the AI model's confidence scores.
+**Step 2 – Relationship Extraction**
+
+Using the identified entities and the original text, the second AI stage proposes relationships and generates structured claims.
+
+| Subject | Relationship | Object |
+|---|---|---|
+| Example Threat Actor | uses | Example Malware |
+| Example Malware | exploits | Example Vulnerability |
+| Example Threat Actor | targets | Example Organisation |
+
+**Step 3 – Claim Evaluation**
+
+The AI judge examines each proposed claim against the original source text.
+
+| Proposed Claim | Evaluation | Confidence |
+|---|---|---:|
+| Example Threat Actor uses Example Malware | SUPPORTED | 0.96 |
+| Example Malware exploits Example Vulnerability | SUPPORTED | 0.94 |
+| Example Threat Actor targets Example Organisation | SUPPORTED | 0.89 |
+
+The judge also returns the exact supporting evidence span from the original text for each evaluated claim.
+
+*Note: The entities, claims and scores above are illustrative and demonstrate the expected workflow rather than actual model outputs.*
+
+### 👤 Human-in-the-Loop Review
+
+After the AI pipeline has processed the document, the extracted entities and proposed claims are presented to a human annotator through the annotation interface.
+
+The annotator can:
+
+- **Accept:** Approve the extracted entity or claim.
+- **Reject:** Reject an incorrect or unsupported extraction.
+- **Edit:** Modify the entity details or claim before approving it.
+
+This human review step ensures that AI-generated outputs are not automatically treated as verified Cyber Threat Intelligence. The annotator remains responsible for the final decision on the extracted information.
 
 ## 📚 5. Few-Shot Examples
 
@@ -87,34 +137,14 @@ Each AI stage has tailored few-shot examples that demonstrate the expected input
 
 These examples guide the models towards the required entity classifications, relationship structures and claim evaluation outputs.
 
-The examples are maintained separately from the prompts, making them easier to review and update.
+The examples are maintained separately from the prompts, making them easier to review, update and extend as the pipeline evolves.
 
-**🔍 Entity Extraction Examples:** [View Examples – Add GitHub Link](PASTE_ENTITY_EXAMPLES_LINK_HERE)
+**Few-Shot Examples:** [View few-shot examples here](ADD-FEW-SHOTS-LINK)
 
-**🔗 Relationship Extraction Examples:** [View Examples – Add GitHub Link](PASTE_RELATIONSHIP_EXAMPLES_LINK_HERE)
-
-**⚖️ Claim Evaluation Examples:** [View Examples – Add GitHub Link](PASTE_CLAIM_EXAMPLES_LINK_HERE)
-
-## 🔄 6. Sequential Model Coordination
-
-Although each stage has a separate prompt and task, the three stages are connected through the information they produce.
-
-| Stage | Output Used by the Following Stage |
-|---|---|
-| 🔍 Entity Extraction | Identified entities and associated confidence scores. |
-| 🔗 Relationship Extraction | Proposed relationships and structured claims. |
-| ⚖️ Claim Evaluation | Evaluated claims, confidence scores and supporting evidence. |
-
-The corresponding source text chunk is retained throughout the stages so that extracted information remains associated with its original evidence.
-
-## 🧩 7. Structured Output and Schema Alignment
-
-The prompts guide the models to return structured outputs that follow the project schema.
-
-A STIX 2.1-inspired schema defines the permitted entity and relationship categories. This provides a consistent structure for the information exchanged between the AI stages.
-
-## 🎯 8. Summary
+## 🎯 6. Summary
 
 The AI implementation combines configurable models, dedicated prompts, tailored few-shot examples and structured outputs.
 
-This approach allows each stage to perform a specialised task while supporting experimentation with different models and maintaining consistency across the extraction pipeline.
+The sequential processing approach allows each AI stage to perform a specialised task while passing the relevant information to the next stage for further evaluation.
+
+By combining AI-generated confidence scores, Python validation and human review, the pipeline provides a structured approach to extracting and evaluating CTI while keeping the final annotation decision under human control.
